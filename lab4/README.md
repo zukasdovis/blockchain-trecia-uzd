@@ -139,10 +139,15 @@ Then run the programs:
 
 ```sh
 ./build/tickets_test       # automated tests, each test deploys its own contract
-./build/deploy             # deploys the demo contract and writes web/contract.json
+./build/deploy             # deploys the demo contract and writes web/contract.json and web/Tickets.json
 ```
 
-`deploy` writes `web/contract.json` (address, chain ID and ABI taken from the Hardhat artifact). The DApp reads its contract address and ABI from that file. The file is generated, so it is not in git.
+`deploy` writes two files for the DApp:
+
+- `web/contract.json` holds the contract address and the chain ID.
+- `web/Tickets.json` is a copy of the Hardhat artifact. The ABI is in its `abi` field.
+
+Both files are generated, so they are not in git.
 
 To start a demonstration from the initial state, stop the node, start it again and run `./build/deploy` again. The first deployment on a fresh node always gets the address `0x5FbDB2315678afecb367f032d93F642f64180aa3`.
 
@@ -151,27 +156,34 @@ To start a demonstration from the initial state, stop the node, start it again a
 | File | What it does |
 |---|---|
 | `contracts/Tickets.sol` | the contract |
-| `cpp/eth.hpp` | Keccak-256, ABI words, JSON-RPC over libcurl, `send_tx`, `call` (eth_call), balances, fee = gasUsed × effectiveGasPrice |
-| `cpp/tickets.hpp` | deploys Tickets from the Hardhat artifact; typed reads of the contract's getters |
-| `cpp/deploy.cpp` | demo deployment and `web/contract.json` |
-| `cpp/tickets_test.cpp` | automated tests |
+| `cpp/node.hpp` | talks to the local node: sends JSON-RPC requests with libcurl, sends transactions, reads with `eth_call`, reads balances, computes the fee (gasUsed × effectiveGasPrice) |
+| `cpp/tickets.hpp` | the contract's function and event IDs, its state numbers, and deployment from the Hardhat artifact |
+| `cpp/deploy.cpp` | demo deployment and the two files for the web page |
+| `cpp/tickets_test.cpp` | automated tests, one plain function per test |
+
+How a C++ program calls a contract function:
+
+- A transaction names the function by its 4-byte ID: the start of keccak256 of `name(argument types)`. Each argument follows the ID as 64 hex characters.
+- The IDs are written out in `cpp/tickets.hpp`, copied from the compiler output (`artifacts/build-info/*.output.json`, `methodIdentifiers`). This way the C++ code does not need to compute hashes.
+- If you change a function's name or arguments, copy the new ID from that file.
 
 ## Test results (v0.1)
 
 ```
-  ok    keccak256 and selectors match known Ethereum values
-  ok    deployment stores roles, price, capacity and starts in Created
-  ok    deployment rejects invalid inspector, zero price and zero capacity
-  ok    happy path: sell, enter, check in, finish, organizer withdraws sold * price
-  ok    only the organizer can manage the event, only the inspector can check in
-  ok    actions in the wrong state are rejected
-  ok    buying checks payment, staff, capacity and one ticket per address
+  ok    deployment saves roles, price, capacity and starts in Created
+  ok    deployment rejects a bad inspector, zero price and zero capacity
+  ok    happy path: sell, enter, check in, finish, organizer withdraws
+  ok    only the organizer manages the event, only the inspector checks in
+  ok    actions in the wrong order are rejected
+  ok    buying checks payment, staff, capacity and one ticket per person
   ok    a ticket is checked in once and only if it was bought
-  ok    cancellation refunds each holder exactly once
+  ok    cancelling refunds each ticket holder exactly once
   ok    the organizer cannot withdraw twice
 
-10 passing, 0 failing
+9 passing, 0 failing
 ```
+
+At the start of each run, the tests give accounts #0–#4 exactly 10 ETH each (`hardhat_setBalance`), so every amount fits in a 64-bit number.
 
 For every rejected call, the tests check:
 
@@ -182,11 +194,11 @@ Balances are checked exactly, with the gas fee subtracted: the visitor pays the 
 
 ## Work split
 
-**Dovydas (v0.1, done):** the model, this README's model sections and the sequence diagram, `Tickets.sol`, the C++ JSON-RPC client, the deploy program and the 10 automated tests.
+**Dovydas (v0.1, done):** the model, this README's model sections and the sequence diagram, `Tickets.sol`, the C++ JSON-RPC client, the deploy program and the 9 automated tests.
 
 **Jonas (v0.2 and v0.3, to do):**
 
-1. **DApp in `web/`.** It loads `web/contract.json` (address and ABI) and uses ethers.js and MetaMask.
+1. **DApp in `web/`.** It loads `web/contract.json` (address and chain ID) and `web/Tickets.json` (ABI), and uses ethers.js and MetaMask.
    - Connect button. Show the active account and the network, with a clear warning when the chain ID is not 31337.
    - Show the event data from the contract: state, price, capacity, sold, organizer, inspector, and the connected account's ticket state.
    - Buttons for every action:
@@ -215,12 +227,11 @@ Balances are checked exactly, with the gas fee subtracted: the visitor pays the 
    - Record the tool name and the main prompts.
    - Apply or reject the suggestions, with reasons. Prove at least one suggestion with a test.
    - Compare v0.2 and v0.3 with the same tests, then tag **v0.3**.
-7. **Optional extras.** For the gas analysis, receipts already give `gasUsed` and `effectiveGasPrice`, and `eth::fee()` computes the fee. `deploy` prints the deployment's `gasUsed`.
+7. **Optional extras.** For the gas analysis, receipts already give `gasUsed` and `effectiveGasPrice`, and `fee_of()` in `cpp/node.hpp` computes the fee.
 
 ## Sources
 
 - Solidity documentation (custom errors, events, checks-effects-interactions)
 - Hardhat 3 documentation (build, node)
 - Ethereum JSON-RPC API specification (`eth_sendTransaction`, `eth_call`, `eth_getTransactionReceipt`)
-- Keccak-f[1600] in `cpp/eth.hpp` follows the compact public-domain *tiny_sha3* reference by M.-J. Saarinen, with Ethereum's 0x01 padding.
 - libcurl documentation (easy interface)

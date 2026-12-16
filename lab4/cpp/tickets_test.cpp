@@ -1,200 +1,258 @@
-// Automated tests for Tickets against the local Hardhat node. Each test deploys a fresh contract.
-// Run from the lab4 folder after `npx hardhat build`, with `npx hardhat node` running.
-#include <functional>
+// Automated tests for the Tickets contract. Every test deploys its own fresh contract.
+// Run it from the lab4 folder, after `npx hardhat build`, while `npx hardhat node` is running.
 #include <iostream>
 #include "tickets.hpp"
 
-using eth::u128;
-using tickets::Contract;
+const uint64_t PRICE = 10000000000000000;  // 0.01 ETH in wei
+const uint64_t TEN_ETH = 10000000000000000000ULL;
 
-static const u128 PRICE = 10'000'000'000'000'000;  // 0.01 ETH
-static std::vector<std::string> acc;               // #0 organizer, #1 inspector, #2-#5 visitors
-#define ORG acc[0]
-#define INS acc[1]
+// Test accounts from the node: #0 organizer, #1 inspector, #2-#4 visitors.
+std::string organizer, inspector, alice, bob, carol;
 
-struct Failure : std::runtime_error {
-    using std::runtime_error::runtime_error;
-};
+// Address of the contract the current test uses.
+std::string contract;
 
-static void check(bool ok, const std::string& what) {
-    if (!ok) throw Failure(what);
-}
+// ---------- helpers ----------
 
-// The call must revert with custom error `error_sig` (e.g. "NotOrganizer()") and leave the state untouched.
-static void expect_revert(const Contract& c, const std::function<void()>& action, const std::string& error_sig) {
-    int state = c.state();
-    u128 sold = c.sold(), held = eth::balance(c.address);
-    try {
-        action();
-    } catch (const eth::RpcError& e) {
-        std::string msg = e.what(), name = error_sig.substr(0, error_sig.find('('));
-        check(msg.find(name) != std::string::npos || msg.find(eth::selector(error_sig)) != std::string::npos,
-              "expected " + error_sig + ", node said: " + msg.substr(0, 200));
-        check(c.state() == state && c.sold() == sold && eth::balance(c.address) == held, error_sig + " changed the contract state");
-        return;
+// Stops the current test with a message if the condition is false.
+void check(bool condition, const std::string& message) {
+    if (!condition) {
+        throw std::runtime_error(message);
     }
-    throw Failure("expected revert " + error_sig + " but the transaction succeeded");
 }
 
-static bool has_event(const std::string& receipt, const std::string& event_sig) {
-    return receipt.find(eth::topic(event_sig)) != std::string::npos;
+// Deploys a fresh contract for the current test.
+void new_contract(uint64_t capacity = 3) {
+    contract = deploy_tickets(organizer, inspector, PRICE, capacity);
 }
 
-static Contract fresh(u128 capacity = 3) { return Contract{tickets::deploy(ORG, INS, PRICE, capacity).first}; }
-
-static Contract on_sale(u128 capacity = 3) {
-    Contract c = fresh(capacity);
-    c.send(ORG, "openSales()");
-    return c;
+// Sends a transaction to the current contract and returns the receipt.
+std::string send(const std::string& from, const std::string& function_id, const std::string& args = "", uint64_t value = 0) {
+    return send_transaction(from, contract, function_id + args, value);
 }
 
-static const std::vector<std::pair<std::string, std::function<void()>>> TESTS = {
-    {"keccak256 and selectors match known Ethereum values", [] {
-         check(eth::to_hex(eth::keccak256("")) == "c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470", "keccak256(\"\")");
-         check(eth::selector("transfer(address,uint256)") == "a9059cbb", "transfer selector");
-     }},
+uint64_t state() { return read_number(contract, GET_STATE); }
+uint64_t sold() { return read_number(contract, GET_SOLD); }
+uint64_t ticket_of(const std::string& person) { return read_number(contract, GET_TICKET, address_arg(person)); }
+uint64_t money_in_contract() { return get_balance(contract); }
 
-    {"deployment stores roles, price, capacity and starts in Created", [] {
-         Contract c = fresh();
-         check(c.read_address("organizer()") == ORG && c.read_address("inspector()") == INS, "roles");
-         check(c.read("price()") == PRICE && c.read("capacity()") == 3, "price/capacity");
-         check(c.state() == tickets::Created && c.sold() == 0 && c.read("withdrawn()") == 0, "initial state");
-     }},
+// True if the transaction with this receipt emitted the event.
+bool has_event(const std::string& receipt, const std::string& event_id) {
+    return receipt.find(event_id) != std::string::npos;
+}
 
-    {"deployment rejects invalid inspector, zero price and zero capacity", [] {
-         auto deploy_fails = [](const std::string& inspector, u128 price, u128 capacity, const std::string& error) {
-             try {
-                 tickets::deploy(ORG, inspector, price, capacity);
-             } catch (const eth::RpcError& e) {
-                 check(std::string(e.what()).find(error) != std::string::npos, "expected " + error + ", got " + e.what());
-                 return;
-             }
-             throw Failure("deployment should fail with " + error);
-         };
-         deploy_fails("0x0000000000000000000000000000000000000000", PRICE, 3, "InvalidInspector");
-         deploy_fails(ORG, PRICE, 3, "InvalidInspector");
-         deploy_fails(INS, 0, 3, "InvalidPrice");
-         deploy_fails(INS, PRICE, 0, "InvalidCapacity");
-     }},
+// The call must be rejected with the contract error `error_name` (for example "NotOrganizer"),
+// and the rejected call must not change the state, the sold count or the money in the contract.
+void expect_error(const std::string& error_name, const std::string& from, const std::string& function_id,
+                  const std::string& args = "", uint64_t value = 0) {
+    uint64_t state_before = state();
+    uint64_t sold_before = sold();
+    uint64_t money_before = money_in_contract();
 
-    {"happy path: sell, enter, check in, finish, organizer withdraws sold * price", [] {
-         Contract c = fresh();
-         check(has_event(c.send(ORG, "openSales()"), "SalesOpened()"), "SalesOpened event");
-         u128 before = eth::balance(acc[2]);
-         std::string r = c.send(acc[2], "buyTicket()", "", PRICE);
-         check(has_event(r, "TicketBought(address,uint256)"), "TicketBought event");
-         check(eth::balance(acc[2]) == before - PRICE - eth::fee(r), "visitor paid exactly the price plus gas");
-         c.send(acc[3], "buyTicket()", "", PRICE);
-         check(c.sold() == 2 && eth::balance(c.address) == 2 * PRICE && c.ticket(acc[2]) == tickets::Valid, "after sales");
-         check(has_event(c.send(ORG, "openGates()"), "GatesOpened(uint256)"), "GatesOpened event");
-         check(has_event(c.send(INS, "checkIn(address)", eth::addr_word(acc[2])), "CheckedIn(address)"), "CheckedIn event");
-         check(c.ticket(acc[2]) == tickets::Used && c.ticket(acc[3]) == tickets::Valid, "ticket states after check-in");
-         check(has_event(c.send(ORG, "finishEvent()"), "EventFinished()"), "EventFinished event");
-         u128 org_before = eth::balance(ORG);
-         r = c.send(ORG, "withdraw()");
-         check(has_event(r, "Withdrawn(address,uint256)"), "Withdrawn event");
-         check(eth::balance(ORG) == org_before + 2 * PRICE - eth::fee(r), "organizer received sold * price");
-         check(eth::balance(c.address) == 0 && c.read("withdrawn()") == 1 && c.state() == tickets::Finished, "final state");
-     }},
+    std::string message = "";
+    try {
+        send(from, function_id, args, value);
+    } catch (const std::exception& error) {
+        message = error.what();
+    }
 
-    {"only the organizer can manage the event, only the inspector can check in", [] {
-         Contract c = fresh();
-         expect_revert(c, [&] { c.send(acc[2], "openSales()"); }, "NotOrganizer()");
-         expect_revert(c, [&] { c.send(INS, "openSales()"); }, "NotOrganizer()");
-         c.send(ORG, "openSales()");
-         c.send(acc[2], "buyTicket()", "", PRICE);
-         expect_revert(c, [&] { c.send(acc[2], "cancelEvent()"); }, "NotOrganizer()");
-         expect_revert(c, [&] { c.send(acc[2], "openGates()"); }, "NotOrganizer()");
-         c.send(ORG, "openGates()");
-         expect_revert(c, [&] { c.send(ORG, "checkIn(address)", eth::addr_word(acc[2])); }, "NotInspector()");
-         expect_revert(c, [&] { c.send(acc[2], "checkIn(address)", eth::addr_word(acc[2])); }, "NotInspector()");
-         expect_revert(c, [&] { c.send(INS, "finishEvent()"); }, "NotOrganizer()");
-         c.send(ORG, "finishEvent()");
-         expect_revert(c, [&] { c.send(acc[2], "withdraw()"); }, "NotOrganizer()");
-     }},
+    check(message != "", "expected error " + error_name + ", but the call succeeded");
+    check(message.find(error_name) != std::string::npos, "expected error " + error_name + ", node said: " + message);
+    check(state() == state_before, error_name + ": the state changed");
+    check(sold() == sold_before, error_name + ": the sold count changed");
+    check(money_in_contract() == money_before, error_name + ": the money in the contract changed");
+}
 
-    {"actions in the wrong state are rejected", [] {
-         Contract c = fresh();
-         expect_revert(c, [&] { c.send(acc[2], "buyTicket()", "", PRICE); }, "WrongState(uint8)");
-         expect_revert(c, [&] { c.send(ORG, "openGates()"); }, "WrongState(uint8)");
-         c.send(ORG, "openSales()");
-         expect_revert(c, [&] { c.send(ORG, "openSales()"); }, "WrongState(uint8)");
-         expect_revert(c, [&] { c.send(INS, "checkIn(address)", eth::addr_word(acc[2])); }, "WrongState(uint8)");
-         expect_revert(c, [&] { c.send(ORG, "withdraw()"); }, "WrongState(uint8)");
-         expect_revert(c, [&] { c.send(acc[2], "refund()"); }, "WrongState(uint8)");
-         c.send(ORG, "openGates()");
-         expect_revert(c, [&] { c.send(acc[2], "buyTicket()", "", PRICE); }, "WrongState(uint8)");
-         expect_revert(c, [&] { c.send(ORG, "cancelEvent()"); }, "WrongState(uint8)");
-     }},
+// Deploying with these settings must fail with the contract error `error_name`.
+void expect_deploy_error(const std::string& error_name, const std::string& the_inspector, uint64_t price, uint64_t capacity) {
+    std::string message = "";
+    try {
+        deploy_tickets(organizer, the_inspector, price, capacity);
+    } catch (const std::exception& error) {
+        message = error.what();
+    }
+    check(message.find(error_name) != std::string::npos, "deployment should fail with " + error_name + ", got: " + message);
+}
 
-    {"buying checks payment, staff, capacity and one ticket per address", [] {
-         Contract c = on_sale(2);
-         expect_revert(c, [&] { c.send(acc[2], "buyTicket()", "", PRICE - 1); }, "WrongPayment(uint256,uint256)");
-         expect_revert(c, [&] { c.send(acc[2], "buyTicket()", "", PRICE + 1); }, "WrongPayment(uint256,uint256)");
-         expect_revert(c, [&] { c.send(ORG, "buyTicket()", "", PRICE); }, "StaffCannotBuy()");
-         expect_revert(c, [&] { c.send(INS, "buyTicket()", "", PRICE); }, "StaffCannotBuy()");
-         c.send(acc[2], "buyTicket()", "", PRICE);
-         expect_revert(c, [&] { c.send(acc[2], "buyTicket()", "", PRICE); }, "AlreadyHasTicket()");
-         c.send(acc[3], "buyTicket()", "", PRICE);
-         expect_revert(c, [&] { c.send(acc[4], "buyTicket()", "", PRICE); }, "SoldOut()");
-         check(c.sold() == 2 && eth::balance(c.address) == 2 * PRICE, "only the two valid purchases were counted");
-     }},
+// ---------- tests ----------
 
-    {"a ticket is checked in once and only if it was bought", [] {
-         Contract c = on_sale();
-         c.send(acc[2], "buyTicket()", "", PRICE);
-         c.send(ORG, "openGates()");
-         c.send(INS, "checkIn(address)", eth::addr_word(acc[2]));
-         expect_revert(c, [&] { c.send(INS, "checkIn(address)", eth::addr_word(acc[2])); }, "NoValidTicket()");
-         expect_revert(c, [&] { c.send(INS, "checkIn(address)", eth::addr_word(acc[3])); }, "NoValidTicket()");
-     }},
+void test_deployment_saves_settings() {
+    new_contract();
+    check(read_address(contract, GET_ORGANIZER) == organizer, "organizer is the deployer");
+    check(read_address(contract, GET_INSPECTOR) == inspector, "inspector is saved");
+    check(read_number(contract, GET_PRICE) == PRICE, "price is saved");
+    check(read_number(contract, GET_CAPACITY) == 3, "capacity is saved");
+    check(state() == CREATED, "starts in Created");
+    check(sold() == 0, "nothing sold yet");
+    check(read_number(contract, GET_WITHDRAWN) == 0, "nothing withdrawn yet");
+}
 
-    {"cancellation refunds each holder exactly once", [] {
-         Contract c = on_sale();
-         c.send(acc[2], "buyTicket()", "", PRICE);
-         c.send(acc[3], "buyTicket()", "", PRICE);
-         check(has_event(c.send(ORG, "cancelEvent()"), "EventCancelled()"), "EventCancelled event");
-         u128 before = eth::balance(acc[2]);
-         std::string r = c.send(acc[2], "refund()");
-         check(has_event(r, "Refunded(address,uint256)"), "Refunded event");
-         check(eth::balance(acc[2]) == before + PRICE - eth::fee(r), "visitor got the price back");
-         check(c.ticket(acc[2]) == tickets::Refunded && eth::balance(c.address) == PRICE, "after first refund");
-         expect_revert(c, [&] { c.send(acc[2], "refund()"); }, "NoValidTicket()");
-         expect_revert(c, [&] { c.send(acc[4], "refund()"); }, "NoValidTicket()");
-         expect_revert(c, [&] { c.send(acc[2], "buyTicket()", "", PRICE); }, "WrongState(uint8)");
-         expect_revert(c, [&] { c.send(ORG, "withdraw()"); }, "WrongState(uint8)");
-         c.send(acc[3], "refund()");
-         check(eth::balance(c.address) == 0, "all money returned");
-     }},
+void test_deployment_rejects_bad_settings() {
+    expect_deploy_error("InvalidInspector", "0x0000000000000000000000000000000000000000", PRICE, 3);
+    expect_deploy_error("InvalidInspector", organizer, PRICE, 3);
+    expect_deploy_error("InvalidPrice", inspector, 0, 3);
+    expect_deploy_error("InvalidCapacity", inspector, PRICE, 0);
+}
 
-    {"the organizer cannot withdraw twice", [] {
-         Contract c = on_sale();
-         c.send(acc[2], "buyTicket()", "", PRICE);
-         c.send(ORG, "openGates()");
-         c.send(ORG, "finishEvent()");
-         c.send(ORG, "withdraw()");
-         expect_revert(c, [&] { c.send(ORG, "withdraw()"); }, "AlreadyWithdrawn()");
-     }},
-};
+void test_happy_path() {
+    new_contract();
+    check(has_event(send(organizer, OPEN_SALES), EVENT_SALES_OPENED), "SalesOpened event");
+
+    uint64_t alice_before = get_balance(alice);
+    std::string receipt = send(alice, BUY_TICKET, "", PRICE);
+    check(has_event(receipt, EVENT_TICKET_BOUGHT), "TicketBought event");
+    check(get_balance(alice) == alice_before - PRICE - fee_of(receipt), "Alice paid the price plus the fee");
+    send(bob, BUY_TICKET, "", PRICE);
+    check(sold() == 2, "two tickets sold");
+    check(money_in_contract() == 2 * PRICE, "the contract holds the money of two tickets");
+    check(ticket_of(alice) == VALID, "Alice has a valid ticket");
+
+    check(has_event(send(organizer, OPEN_GATES), EVENT_GATES_OPENED), "GatesOpened event");
+    check(has_event(send(inspector, CHECK_IN, address_arg(alice)), EVENT_CHECKED_IN), "CheckedIn event");
+    check(ticket_of(alice) == USED, "Alice's ticket is used");
+    check(ticket_of(bob) == VALID, "Bob's ticket is still valid");
+
+    check(has_event(send(organizer, FINISH_EVENT), EVENT_FINISHED), "EventFinished event");
+    uint64_t organizer_before = get_balance(organizer);
+    receipt = send(organizer, WITHDRAW);
+    check(has_event(receipt, EVENT_WITHDRAWN), "Withdrawn event");
+    check(get_balance(organizer) == organizer_before + 2 * PRICE - fee_of(receipt), "organizer got sold * price");
+    check(money_in_contract() == 0, "the contract is empty");
+    check(read_number(contract, GET_WITHDRAWN) == 1, "withdrawn is set");
+    check(state() == FINISHED, "state is Finished");
+}
+
+void test_only_the_right_role_can_act() {
+    new_contract();
+    expect_error("NotOrganizer", alice, OPEN_SALES);
+    expect_error("NotOrganizer", inspector, OPEN_SALES);
+    send(organizer, OPEN_SALES);
+    send(alice, BUY_TICKET, "", PRICE);
+    expect_error("NotOrganizer", alice, CANCEL_EVENT);
+    expect_error("NotOrganizer", alice, OPEN_GATES);
+    send(organizer, OPEN_GATES);
+    expect_error("NotInspector", organizer, CHECK_IN, address_arg(alice));
+    expect_error("NotInspector", alice, CHECK_IN, address_arg(alice));
+    expect_error("NotOrganizer", inspector, FINISH_EVENT);
+    send(organizer, FINISH_EVENT);
+    expect_error("NotOrganizer", alice, WITHDRAW);
+}
+
+void test_wrong_order_is_rejected() {
+    new_contract();
+    expect_error("WrongState", alice, BUY_TICKET, "", PRICE);   // sales not open yet
+    expect_error("WrongState", organizer, OPEN_GATES);
+    send(organizer, OPEN_SALES);
+    expect_error("WrongState", organizer, OPEN_SALES);         // already open
+    expect_error("WrongState", inspector, CHECK_IN, address_arg(alice));
+    expect_error("WrongState", organizer, WITHDRAW);
+    expect_error("WrongState", alice, REFUND);                  // event not cancelled
+    send(organizer, OPEN_GATES);
+    expect_error("WrongState", alice, BUY_TICKET, "", PRICE);   // sales are over
+    expect_error("WrongState", organizer, CANCEL_EVENT);        // too late to cancel
+}
+
+void test_buying_rules() {
+    new_contract(2);  // only 2 tickets
+    send(organizer, OPEN_SALES);
+    expect_error("WrongPayment", alice, BUY_TICKET, "", PRICE - 1);
+    expect_error("WrongPayment", alice, BUY_TICKET, "", PRICE + 1);
+    expect_error("StaffCannotBuy", organizer, BUY_TICKET, "", PRICE);
+    expect_error("StaffCannotBuy", inspector, BUY_TICKET, "", PRICE);
+    send(alice, BUY_TICKET, "", PRICE);
+    expect_error("AlreadyHasTicket", alice, BUY_TICKET, "", PRICE);
+    send(bob, BUY_TICKET, "", PRICE);
+    expect_error("SoldOut", carol, BUY_TICKET, "", PRICE);
+    check(sold() == 2, "only the two good purchases counted");
+    check(money_in_contract() == 2 * PRICE, "only their money is in the contract");
+}
+
+void test_ticket_is_checked_in_once() {
+    new_contract();
+    send(organizer, OPEN_SALES);
+    send(alice, BUY_TICKET, "", PRICE);
+    send(organizer, OPEN_GATES);
+    send(inspector, CHECK_IN, address_arg(alice));
+    expect_error("NoValidTicket", inspector, CHECK_IN, address_arg(alice));  // used already
+    expect_error("NoValidTicket", inspector, CHECK_IN, address_arg(bob));    // never bought
+}
+
+void test_cancel_and_refund_once() {
+    new_contract();
+    send(organizer, OPEN_SALES);
+    send(alice, BUY_TICKET, "", PRICE);
+    send(bob, BUY_TICKET, "", PRICE);
+    check(has_event(send(organizer, CANCEL_EVENT), EVENT_CANCELLED), "EventCancelled event");
+
+    uint64_t alice_before = get_balance(alice);
+    std::string receipt = send(alice, REFUND);
+    check(has_event(receipt, EVENT_REFUNDED), "Refunded event");
+    check(get_balance(alice) == alice_before + PRICE - fee_of(receipt), "Alice got the price back");
+    check(ticket_of(alice) == REFUNDED, "Alice's ticket is refunded");
+    check(money_in_contract() == PRICE, "Bob's money is still in the contract");
+
+    expect_error("NoValidTicket", alice, REFUND);              // second refund
+    expect_error("NoValidTicket", carol, REFUND);              // never bought
+    expect_error("WrongState", alice, BUY_TICKET, "", PRICE);  // no sales after cancelling
+    expect_error("WrongState", organizer, WITHDRAW);           // organizer gets nothing
+
+    send(bob, REFUND);
+    check(money_in_contract() == 0, "all money returned");
+}
+
+void test_withdraw_only_once() {
+    new_contract();
+    send(organizer, OPEN_SALES);
+    send(alice, BUY_TICKET, "", PRICE);
+    send(organizer, OPEN_GATES);
+    send(organizer, FINISH_EVENT);
+    send(organizer, WITHDRAW);
+    expect_error("AlreadyWithdrawn", organizer, WITHDRAW);
+}
+
+// ---------- running ----------
+
+int passed = 0;
+int failed = 0;
+
+void run(const std::string& name, void test()) {
+    try {
+        test();
+        std::cout << "  ok    " << name << "\n";
+        passed++;
+    } catch (const std::exception& error) {
+        std::cout << "  FAIL  " << name << "\n        " << error.what() << "\n";
+        failed++;
+    }
+}
 
 int main() {
     try {
-        acc = eth::accounts();
-        if (acc.size() < 6) throw std::runtime_error("the node must expose at least 6 unlocked accounts");
-    } catch (const std::exception& e) {
-        std::cerr << e.what() << "\n";
+        std::vector<std::string> accounts = get_accounts();
+        organizer = accounts[0];
+        inspector = accounts[1];
+        alice = accounts[2];
+        bob = accounts[3];
+        carol = accounts[4];
+        // Start every run with 10 ETH on each account, so all amounts fit into uint64_t.
+        for (int i = 0; i < 5; i++) {
+            set_balance(accounts[i], TEN_ETH);
+        }
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << "\n";
         return 1;
     }
-    int failed = 0;
-    for (const auto& [name, test] : TESTS) {
-        try {
-            test();
-            std::cout << "  ok    " << name << "\n";
-        } catch (const std::exception& e) {
-            failed++;
-            std::cout << "  FAIL  " << name << "\n        " << e.what() << "\n";
-        }
-    }
-    std::cout << "\n" << TESTS.size() - failed << " passing, " << failed << " failing\n";
-    return failed ? 1 : 0;
+
+    run("deployment saves roles, price, capacity and starts in Created", test_deployment_saves_settings);
+    run("deployment rejects a bad inspector, zero price and zero capacity", test_deployment_rejects_bad_settings);
+    run("happy path: sell, enter, check in, finish, organizer withdraws", test_happy_path);
+    run("only the organizer manages the event, only the inspector checks in", test_only_the_right_role_can_act);
+    run("actions in the wrong order are rejected", test_wrong_order_is_rejected);
+    run("buying checks payment, staff, capacity and one ticket per person", test_buying_rules);
+    run("a ticket is checked in once and only if it was bought", test_ticket_is_checked_in_once);
+    run("cancelling refunds each ticket holder exactly once", test_cancel_and_refund_once);
+    run("the organizer cannot withdraw twice", test_withdraw_only_once);
+
+    std::cout << "\n" << passed << " passing, " << failed << " failing\n";
+    return failed == 0 ? 0 : 1;
 }

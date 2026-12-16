@@ -4,5 +4,6 @@ cache/
 build/
 *.exe
 web/contract.json
+web/Tickets.json
 .env
 .env.*
