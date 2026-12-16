@@ -1,7 +1,7 @@
 # Assignment 4: Event tickets smart contract and DApp
 
 Two-person project: Dovydas (v0.1: model, contract, C++ deploy and tests) and Jonas (v0.2–v0.3: DApp, MetaMask, AI review).
-The contract is in Solidity, as the assignment requires. The tools around it are in C++: the deploy program and the automated tests talk to the local node over JSON-RPC.
+The contract is in Solidity, as the assignment requires. The C++ deployer and original tests use JSON-RPC. The web client uses ethers and MetaMask. Additional tests use Hardhat and Node.js.
 
 ## Problem
 
@@ -118,7 +118,10 @@ Run from the `lab4` folder.
 ```sh
 npm ci                     # installs Hardhat
 npx hardhat build          # compiles contracts/Tickets.sol into artifacts/
-npx hardhat node           # terminal 1: local network, keep it running
+npm test                   # Solidity and Mocha tests on an isolated network
+npm run test:web           # wallet and configuration tests
+npm run gas                # separate in-memory network, six receipts
+npm run node -- --hostname 127.0.0.1  # terminal 1, keep running
 ```
 
 In a second terminal, build the C++ programs. On Linux or macOS, drop `-G "MinGW Makefiles"`.
@@ -149,7 +152,7 @@ Then run the programs:
 
 Both files are generated, so they are not in git.
 
-To start a demonstration from the initial state, stop the node, start it again and run `./build/deploy` again. The first deployment on a fresh node always gets the address `0x5FbDB2315678afecb367f032d93F642f64180aa3`.
+Run `npm run web` in terminal 2 after deployment and open [Pulsas](http://127.0.0.1:8080). For another event, run `./build/deploy` from a third terminal in `lab4` on the same node. Reload the page and check the new address. The previous contract remains at its old address. Do not rely on a fixed address after running the C++ tests.
 
 ## Code
 
@@ -196,38 +199,38 @@ Balances are checked exactly, with the gas fee subtracted: the visitor pays the 
 
 **Dovydas (v0.1, done):** the model, this README's model sections and the sequence diagram, `Tickets.sol`, the C++ JSON-RPC client, the deploy program and the 9 automated tests.
 
-**Jonas (v0.2 and v0.3, to do):**
+**Jonas (v0.2 in progress)** integrated the web client, local server, wallet and deployment tests, gas measurements, and further contract tests. The ten initial JavaScript contract tests came from Dovydas’s earlier JavaScript implementation. The C++ files and Solidity contract from `e205e47` are unchanged.
 
-1. **DApp in `web/`.** It loads `web/contract.json` (address and chain ID) and `web/Tickets.json` (ABI), and uses ethers.js and MetaMask.
-   - Connect button. Show the active account and the network, with a clear warning when the chain ID is not 31337.
-   - Show the event data from the contract: state, price, capacity, sold, organizer, inspector, and the connected account's ticket state.
-   - Buttons for every action:
-     - visitor: `buyTicket` (sends `price` wei) and `refund`;
-     - organizer: `openSales`, `cancelEvent`, `openGates`, `finishEvent` and `withdraw`;
-     - inspector: `checkIn` with an address input field.
-   - Show "waiting for confirmation" until the transaction is mined, then reload the data.
-   - Show readable messages when the user rejects a transaction in MetaMask, and when the contract reverts (decode the custom error name from the ABI).
-   - Handle `accountsChanged` and `chainChanged`: refresh the role and the available actions.
-   - Hiding buttons is only for convenience. The contract already enforces the rules.
-2. **Serve the page locally**, for example with `npx http-server web`, and add the command to "Running".
-3. **MetaMask setup instructions:**
-   - Add the network (RPC `http://127.0.0.1:8545`, chain ID 31337).
-   - Import Hardhat test accounts #0–#4. These are the publicly known keys that `npx hardhat node` prints. Only these test keys, never a real wallet.
-   - After restarting the node, clear MetaMask's activity data for those accounts.
-4. **Manual check with MetaMask:**
-   - the full flow as the organizer, a visitor and the inspector;
-   - the cancellation and refund flow;
-   - switching accounts;
-   - rejecting a transaction in the wallet.
+## DApp checks and demo
 
-   Add a few screenshots, a short results note and a table mapping each GUI button to its contract function.
-5. **Tests:** add tests if the DApp needs new contract behaviour. Run `./build/tickets_test`. Tag **v0.2** before starting the AI review.
-6. **v0.3:**
-   - Run the AI review in at least two directions.
-   - Record the tool name and the main prompts.
-   - Apply or reject the suggestions, with reasons. Prove at least one suggestion with a test.
-   - Compare v0.2 and v0.3 with the same tests, then tag **v0.3**.
-7. **Optional extras.** For the gas analysis, receipts already give `gasUsed` and `effectiveGasPrice`, and `fee_of()` in `cpp/node.hpp` computes the fee.
+In a separate browser profile use MetaMask with local Hardhat RPC `http://127.0.0.1:8545`, chain ID `31337` and ETH. Import only the disposable local node accounts #0–#3 for this exercise. Never fund those public test accounts on a real network. Connect them using **Prijungti MetaMask**. Compare the active address to the roles shown in **Sutartis ir dalyviai**. A visitor can demonstrate control of the address to the inspector off-chain with a one-time signed message. The DApp does not verify physical identity.
+
+| Account | Button | Contract method |
+|---|---|---|
+| #0 | Pradėti prekybą | `openSales()` |
+| #2 or #3 | Pirkti bilietą | `buyTicket()` with the exact price |
+| #0 | Atidaryti vartus | `openGates()` |
+| #1 | Pažymėti įėjimą | `checkIn(visitor)` |
+| #0 | Užbaigti renginį | `finishEvent()` |
+| #0 | Atsiimti pajamas | `withdraw()` |
+| #0 | Atšaukti renginį | `cancelEvent()` before entry |
+| #2 or #3 | Susigrąžinti pinigus | `refund()` |
+
+**Automated checks on 2026-12-16.** On macOS arm64 with Node 22.20.0, Solidity 0.8.28 and Apple clang 17, 9 C++ tests, 17 Hardhat tests (2 Solidity, 15 Mocha) and 9 Node tests passed. Port 8545 was already in use, so the C++ test copy used 18545 on the loopback interface. The shipped code retains 8545. After C++ deployment, the client loaded both generated files over HTTP and read the organizer role, price, capacity and initial state from Hardhat. Account selection in automated tests is simulated.
+
+**Pending manual checks before v0.2.** Record the browser, extension version and actual results here. Add screenshots without keys. Verify the wrong network warning, account changes, wallet rejection before purchase, successful entry and duplicate rejection, withdrawal, and a fresh event with two refunds. Check a 375 px viewport. Save v0.2 only after these checks. Review two areas for v0.3, document the decisions, and compare the same tests under the same conditions.
+
+## Gas
+
+[Six receipts, network, revision and fee calculation](docs/gas.md) from `npm run gas`. The run deploys a separate event on an in-memory Hardhat network. The visitor buys one ticket and uses it. The organizer then withdraws the proceeds.
+
+| Method | Change | gasUsed |
+|---|---|---:|
+| `buyTicket()` | First ticket and sales counter, contract receives ETH | 70,111 |
+| `checkIn()` | Existing ticket goes from Valid to Used | 30,840 |
+| `withdraw()` | Sets the withdrawal flag and sends ETH | 56,892 |
+
+The first purchase initializes two storage entries. Check-in updates one existing entry. Withdrawal also transfers ETH. The purchase fee was 70,111 × 853,640,272 = 59,849,573,110,192 wei, separate from the ticket price. Reading `price()` via `eth_call` did not create a transaction or charge a network fee.
 
 ## Sources
 
