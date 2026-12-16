@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="lt">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Naktinė banga · Pulsas</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="ethers.js"></script>
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+<header>
+  <div class="brand"><svg width="34" height="32" viewBox="0 0 34 32" aria-hidden="true"><path d="M2 12v8m6-14v20m6-24v28m6-21v14m6-18v22m6-14v6" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/></svg>PULSAS</div>
+  <div class="network" id="network">Vietinis tinklas</div>
+  <button id="connect">Prijungti MetaMask</button>
+</header>
+<main>
+  <section class="poster" aria-label="Renginys">
+    <svg viewBox="0 0 640 440" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+      <defs>
+        <linearGradient id="sun" x2="0" y2="1"><stop stop-color="#fff5aa"/><stop offset=".48" stop-color="#ff967e"/><stop offset="1" stop-color="#ab51f3"/></linearGradient>
+        <linearGradient id="ink"><stop stop-color="#7538e0"/><stop offset=".7" stop-color="#e4a5ff"/><stop offset="1" stop-color="#ffb799"/></linearGradient>
+      </defs>
+      <circle cx="414" cy="188" r="127" fill="url(#sun)"/>
+      <g fill="none" stroke="#fef4ff" opacity=".45"><circle cx="414" cy="188" r="148"/><circle cx="414" cy="188" r="167" stroke-dasharray="1 7"/></g>
+      <g id="waves" stroke="url(#ink)" stroke-width="1.25" fill="#241344"></g>
+    </svg>
+    <div class="posterText">
+      <span class="overline">Vilnius &nbsp; / &nbsp; Elektroninė muzika</span>
+      <h1>Naktinė<br>banga</h1>
+      <span class="edition">PULSAS &nbsp; • &nbsp; LIVE SERIES &nbsp; / &nbsp; 01</span>
+    </div>
+  </section>
+  <section class="pass">
+    <div class="top"><span id="stage">Renginio būsena</span><button id="refresh" aria-label="Atnaujinti duomenis" title="Atnaujinti">↻</button></div>
+    <div class="stats">
+      <div>Kaina<strong id="price">—</strong></div>
+      <div>Parduota<strong id="sold">—</strong></div>
+    </div>
+    <div class="track"><div id="fill"></div></div>
+    <div class="tear"></div>
+    <span class="overline" id="role">Jūsų paskyra</span>
+    <h2 id="ticket">Prijunkite piniginę</h2>
+    <p id="hint">Pasirinkite bandomąją paskyrą vietiniame Hardhat tinkle.</p>
+    <label id="visitorLabel" hidden>Lankytojo adresas
+        <input id="visitor" type="text" spellcheck="false" autocomplete="off" placeholder="0x…" maxlength="42">
+    </label>
+    <div id="actions"></div>
+    <div role="status" aria-live="polite" id="message"></div>
+  </section>
+  <details>
+    <summary>Sutartis ir dalyviai</summary>
+    <dl>
+      <dt>Mano adresas</dt><dd id="account">—</dd>
+      <dt>Organizatorius</dt><dd id="organizer">—</dd>
+      <dt>Kontrolierius</dt><dd id="inspector">—</dd>
+      <dt>Sutartis</dt><dd id="address">—</dd>
+      <dt>Sutarties balansas</dt><dd id="balance">—</dd>
+    </dl>
+  </details>
+</main>
+<footer>VU &nbsp; / &nbsp; Blokų grandinių technologijos <span>Tik bandomieji ETH</span></footer>
+</body>
+</html>
