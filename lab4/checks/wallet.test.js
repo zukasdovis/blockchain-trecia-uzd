@@ -139,7 +139,7 @@ test("Nesėkmingas kvitas nerodomas kaip patvirtinimas", async () => {
     assert.deepEqual(progress, ["wallet", "submitted"]);
 });
 
-test("Sąsaja atnaujina veiksmus pakeitus paskyrą, tinklą ir gavus kvitą", async t => {
+async function mount(t) {
     // Tik būsenų patikra. Maketo ir MetaMask iššokančio lango čia nėra.
     const html = readFileSync(new URL("../web/index.html", import.meta.url), "utf8");
     const element = () => ({
@@ -180,8 +180,35 @@ test("Sąsaja atnaujina veiksmus pakeitus paskyrą, tinklą ir gavus kvitą", as
     t.mock.method(globalThis, "setInterval", () => 0);
     t.after(() => { delete globalThis.window; delete globalThis.document; });
     const settle = () => new Promise(resolve => setImmediate(resolve));
-    await import("../web/app.js");
+    await import("../web/app.js?" + encodeURIComponent(t.name));
     await handlers.DOMContentLoaded();
+    return { nodes, wallet, handlers, settle };
+}
+
+test("Kontrolierius gali taisyti adresą po klaidos, bet jo nemato kita paskyra", async t => {
+    const { nodes, wallet, handlers, settle } = await mount(t);
+    wallet.account = inspector;
+    wallet.data.state = 2;
+    handlers.accountsChanged();
+    await settle();
+    nodes.visitor.value = visitor;
+    await nodes.actions.children[0].onclick();
+    assert.match(nodes.message.textContent, /neturi galiojančio/);
+    assert.equal(wallet.sent.length, 0);
+    assert.equal(nodes.visitor.value, visitor);
+    wallet.data.tickets = 1;
+    await nodes.actions.children[0].onclick();
+    assert.equal(wallet.sent.length, 1);
+    assert.equal(nodes.visitor.value, "");
+    nodes.visitor.value = visitor;
+    wallet.account = organizer;
+    handlers.accountsChanged();
+    await settle();
+    assert.equal(nodes.visitor.value, "");
+});
+
+test("Sąsaja atnaujina veiksmus pakeitus paskyrą, tinklą ir gavus kvitą", async t => {
+    const { nodes, wallet, handlers, settle } = await mount(t);
     assert.equal(nodes.role.textContent, "Svečias");
     await nodes.connect.onclick();
     await settle();

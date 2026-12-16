@@ -86,7 +86,7 @@ function render(v) {
     }
 }
 
-async function refresh(quiet = false) {
+async function refresh(quiet = false, forceRender = false) {
     if (!api || pending || loading) return;
     const token = revision;
     loading = true;
@@ -94,8 +94,8 @@ async function refresh(quiet = false) {
         const next = await api.snapshot();
         if (token !== revision) return;
         if (!quiet || !view && $("message").className === "error" && $("network").textContent === "Reikia Hardhat 31337") message("");
-        if (view?.account !== next.account) $("visitor").value = "";
-        if (!view || Object.keys(next).some(key => next[key] !== view[key])) render(next);
+        if (view?.account !== next.account || next.state !== 2) $("visitor").value = "";
+        if (forceRender || !view || Object.keys(next).some(key => next[key] !== view[key])) render(next);
         view = next;
     } catch (error) {
         if (token !== revision) return;
@@ -133,9 +133,9 @@ async function submit(name) {
         if (active()) {
             pending = false;
             $("refresh").disabled = $("visitor").disabled = false;
+            // Keep the inspector identity for a retry, but rebuild the disabled buttons.
             $("actions").replaceChildren();
-            view = null;
-            await refresh(true);
+            await refresh(true, true);
         }
     }
 }

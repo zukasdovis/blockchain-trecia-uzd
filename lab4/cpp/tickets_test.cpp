@@ -212,6 +212,33 @@ void test_withdraw_only_once() {
     expect_error("AlreadyWithdrawn", organizer, WITHDRAW);
 }
 
+// A rejected call must also preserve each owner's ticket and the payout flag.
+void test_partial_refund_isolation() {
+    new_contract();
+    send(organizer, OPEN_SALES);
+    send(alice, BUY_TICKET, "", PRICE);
+    send(bob, BUY_TICKET, "", PRICE);
+    send(organizer, CANCEL_EVENT);
+    send(bob, REFUND);
+    auto check_remaining = [] {
+        check(state() == CANCELLED && sold() == 2, "cancellation and sale history are final");
+        check(ticket_of(bob) == REFUNDED && ticket_of(alice) == VALID, "one claim remains");
+        check(read_number(contract, GET_WITHDRAWN) == 0, "organizer cannot claim refunds");
+        check(money_in_contract() == PRICE, "one ticket price remains");
+    };
+    check_remaining();
+    expect_error("WrongState", organizer, OPEN_GATES);
+    check_remaining();
+    expect_error("WrongState", organizer, WITHDRAW);
+    check_remaining();
+    expect_error("NoValidTicket", bob, REFUND);
+    check_remaining();
+    const auto before = get_balance(alice);
+    const auto receipt = send(alice, REFUND);
+    check(get_balance(alice) == before + PRICE - fee_of(receipt), "remaining buyer paid exactly once");
+    check(ticket_of(alice) == REFUNDED && money_in_contract() == 0, "refunds complete");
+}
+
 // ---------- running ----------
 
 int passed = 0;
@@ -254,6 +281,8 @@ int main() {
     run("a ticket is checked in once and only if it was bought", test_ticket_is_checked_in_once);
     run("cancelling refunds each ticket holder exactly once", test_cancel_and_refund_once);
     run("the organizer cannot withdraw twice", test_withdraw_only_once);
+
+    run("partial refunds preserve other claims after rejected actions", test_partial_refund_isolation);
 
     cout << "\n" << passed << " passing, " << failed << " failing\n";
     return failed == 0 ? 0 : 1;

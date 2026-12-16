@@ -182,8 +182,9 @@ How a C++ program calls a contract function:
   ok    a ticket is checked in once and only if it was bought
   ok    cancelling refunds each ticket holder exactly once
   ok    the organizer cannot withdraw twice
+  ok    partial refunds preserve other claims after rejected actions
 
-9 passing, 0 failing
+10 passing, 0 failing
 ```
 
 At the start of each run, the tests give accounts #0–#4 exactly 10 ETH each (`hardhat_setBalance`), so every amount fits in a 64-bit number.
@@ -220,7 +221,7 @@ In a separate browser profile use MetaMask with local Hardhat RPC `http://127.0.
 | #0 | Atšaukti renginį | `cancelEvent()` before entry |
 | #2 or #3 | Susigrąžinti pinigus | `refund()` |
 
-**Automated checks on 2026-12-16.** On macOS arm64 with Node 22.20.0, Solidity 0.8.28 and Apple clang 17, 9 C++ tests, 17 Hardhat tests (2 Solidity, 15 Mocha) and 9 Node tests passed. Port 8545 was already in use, so the C++ test copy used 18545 on the loopback interface. The shipped code retains 8545. After C++ deployment, the client loaded both generated files over HTTP and read the organizer role, price, capacity and initial state from Hardhat. Account selection in automated tests is simulated.
+**v0.2 automated checks on 2026-12-16.** On macOS arm64 with Node 22.20.0, Solidity 0.8.28 and Apple clang 17, 9 C++ tests, 17 Hardhat tests (2 Solidity, 15 Mocha) and 9 Node tests passed. Port 8545 was already in use, so the C++ test copy used 18545 on the loopback interface. The shipped code retains 8545. After C++ deployment, the client loaded both generated files over HTTP and read the organizer role, price, capacity and initial state from Hardhat. Account selection in automated tests is simulated.
 
 ### Browser results · 16 December 2026
 
@@ -239,6 +240,26 @@ The browser prevents repeat purchases and withdrawals. Direct duplicate calls an
 | Organizer | Buyer | Inspector | Refund |
 |---|---|---|---|
 | ![Created](docs/screenshots/Pulsas_375_organizer.png) | ![Valid ticket](docs/screenshots/Pulsas_375_visitor.png) | ![Repeat entry prevented](docs/screenshots/Pulsas_375_inspector.png) | ![Refund complete](docs/screenshots/Pulsas_375_refund.png) |
+
+## v0.3 AI review
+
+**Jonas · OpenAI Codex (ChatGPT), 16 December 2026.** The baseline was tagged v0.2 (`aba98c3`) after the browser checks. The review used the assignment, Dovydas’s handoff, the README, Solidity, UI and tests. The following summarizes the review questions and decisions.
+
+1. **Rights and settlement.** Can a partial refund, a duplicate claim or a late organizer operation affect another buyer’s money? Keep separate buyer-initiated refunds. A loop paying everyone would couple all buyers to each recipient’s ability to receive ETH. The contract already marks the claim or withdrawal before calling the recipient and reverts on a failed transfer. We kept that ordering and the existing failure/retry tests. The C++ helper checked aggregate state but missed individual claims. Added `test_partial_refund_isolation` with two buyers. Bob claims first. After a denied gate opening, withdrawal and second claim, Alice still has a valid ticket, one price remains, sold stays two and withdrawn stays false. Alice then receives exactly the price less gas. No Solidity change was needed.
+2. **Inspector errors and account changes.** Why did the address disappear on a failed check-in? Can a correction be made without leaving it visible to another account? The previous submit handler discarded the view. Refresh then treated the same inspector as a new account. We retained the identity and forced the controls to render again. The address remains editable after a validation error during entry. Success, an account or network change, or leaving entry clears it. We avoided persistent browser storage because the address is only needed during one check. The new Node test reproduces this with a simulated wallet and DOM.
+
+### Same tests on both versions
+
+| Suite | v0.2 application | v0.3 application |
+|---|---:|---:|
+| C++ including partial refund | 10/10 | 10/10 |
+| Hardhat including transfer failures | 17/17 | 17/17 |
+| Node including inspector correction | 9/10 | 10/10 |
+| Six gas readings | 44,484 / 70,111 / 29,874 / 30,840 / 27,408 / 56,892 | Same |
+
+Both runs used the same expanded test files on the same Mac, fresh local Hardhat nodes on loopback port 18545 for C++ (10 ETH per account after setup), separate in-memory Hardhat networks and the same fake wallet configuration. The initial v0.2 release had 9 C++ and 9 Node tests. The extra browser test failed on v0.2 because the input was empty instead of the supplied visitor address. The result improved from 36/37 to 37/37, with no change in Solidity or measured gas. The full wallet walkthrough and screenshots above cover v0.2. The correction was tested automatically and the v0.3 initial organizer screen was checked on a fresh deployment in Brave.
+
+To repeat, use separate clean checkouts for each tag. From the repository root in the v0.2 comparison checkout only, copy the two expanded tests with `git restore --source=v0.3 -- lab4/checks/wallet.test.js lab4/cpp/tickets_test.cpp`. Leave its application files unchanged. In each checkout follow Running, rebuilding C++ after copying the tests. Use a fresh node for each run, one at a time, away from a live demo. The default 8545 works on a free port. For the alternate port change only the URL in the test build copy of `cpp/node.hpp` and use `--port 18545` with the node. Run the Node suite even if comparing a version with an expected failure.
 
 ## Gas
 
