@@ -1,0 +1,226 @@
+# Assignment 4: Event tickets smart contract and DApp
+
+Two-person project: Dovydas (v0.1: model, contract, C++ deploy and tests) and Jonas (v0.2–v0.3: DApp, MetaMask, AI review).
+The contract is in Solidity, as the assignment requires. The tools around it are in C++: the deploy program and the automated tests talk to the local node over JSON-RPC.
+
+## Problem
+
+An organizer sells tickets for a single event. Visitors pay for them in advance, so they need a guarantee that the money comes back if the event is cancelled. The organizer needs a guarantee that each ticket is used only once. The contract holds the ticket money until the event either takes place or is cancelled.
+
+This replaces the base trade model (seller, buyer, courier), as required for pairs.
+
+## Participants and rights
+
+| Role | Account (local node) | Can do |
+|---|---|---|
+| Organizer | #0, the deployer | `openSales`, `cancelEvent` (before entry), `openGates`, `finishEvent`, `withdraw` |
+| Inspector | #1, set at deployment | `checkIn(visitor)` at the gate |
+| Visitor | #2–#5, any other address | `buyTicket` (pays the exact price), `refund` after a cancellation |
+
+- The organizer and inspector cannot buy tickets (`StaffCannotBuy`). This prevents the inspector from admitting themselves and the organizer from paying themselves.
+- The inspector must be a different, non-zero address from the organizer (`InvalidInspector`).
+
+## States
+
+Event: `Created → Sales → Entry → Finished`, or `Created/Sales → Cancelled`. Both `Finished` and `Cancelled` are final.
+
+Ticket per address: `None → Valid → Used`, or `Valid → Refunded`. An address holds at most one ticket.
+
+## Main actions
+
+This is the equivalent of the trade model's action list.
+
+1. Deployment sets the inspector, the price (in wei) and the capacity. The deploy program uses 0.01 ETH and capacity 3.
+2. `openSales()`: the organizer starts sales.
+3. `buyTicket()`: a visitor pays exactly `price` wei and gets a `Valid` ticket, while `sold < capacity`.
+4. `openGates()`: the organizer closes sales and opens entry.
+5. `checkIn(visitor)`: the inspector marks a `Valid` ticket as `Used`, once.
+6. `finishEvent()`: the organizer ends the event.
+7. `withdraw()`: the organizer receives `sold * price`, once.
+8. Failure path: `cancelEvent()` (organizer, only in `Created` or `Sales`), then `refund()`, where each holder of a `Valid` ticket gets `price` back once.
+
+Every state change emits an event: `SalesOpened`, `TicketBought`, `GatesOpened`, `CheckedIn`, `EventFinished`, `Withdrawn`, `EventCancelled`, `Refunded`. Public getters let anyone read `organizer`, `inspector`, `price`, `capacity`, `sold`, `state`, `tickets(address)` and `withdrawn`.
+
+## Sequence diagram
+
+```mermaid
+sequenceDiagram
+    actor O as Organizer
+    actor V as Visitor
+    actor I as Inspector
+    participant C as Tickets contract
+
+    O->>C: deploy(inspector, price, capacity)
+    O->>C: openSales()
+    V->>C: buyTicket() + price wei
+    C-->>V: ticket Valid, TicketBought
+    alt event takes place
+        O->>C: openGates()
+        I->>C: checkIn(visitor)
+        C-->>I: ticket Used, CheckedIn
+        O->>C: finishEvent()
+        O->>C: withdraw()
+        C-->>O: sold * price wei, Withdrawn
+    else event cancelled (before gates open)
+        O->>C: cancelEvent()
+        V->>C: refund()
+        C-->>V: price wei, ticket Refunded
+    end
+```
+
+The organizer deploys the contract and opens sales. Each visitor sends exactly the ticket price and the contract keeps the money. From there, one of two things happens:
+
+- **The event takes place.** The organizer opens the gates, which stops sales and cancellation. The inspector checks visitors in, and a ticket can be used only once. After the event the organizer withdraws the money of all sold tickets, once.
+- **The event is cancelled** before the gates open. Each visitor pulls their own refund. A refund is a separate call by the visitor, so one failing visitor cannot block the others.
+
+## What the contract guarantees and what it does not
+
+The contract guarantees:
+
+- Only the right role can call each function, and only in the right state. Payments must be exact, and the contract cannot be oversold.
+- A rejected call reverts and changes nothing.
+- Money is either refundable to visitors (`Cancelled`) or payable to the organizer (`Finished`), never both, and each payout happens once.
+- Payouts set their flags before sending ETH (checks-effects-interactions), so calling again finds `Refunded` or `withdrawn` already set.
+- Amounts are integer wei.
+
+Assumptions and limits:
+
+- The contract cannot see the real world. It trusts the inspector's check-in and the organizer's "finished".
+- The organizer can still announce "finished" for an event that did not really happen. Visitors would then have to resolve that off-chain.
+- One ticket per address. A person with several addresses can buy several tickets.
+- Tickets cannot be transferred or resold.
+
+If a participant does not act:
+
+- **Organizer never opens sales or gates:** nothing can be bought, or tickets stay valid. If they never cancel, visitors' money stays locked. Deadlines with automatic refunds could be an extension.
+- **Inspector is absent:** tickets stay `Valid`. This does not block `finishEvent` and `withdraw`.
+- **Visitor never asks for a refund after a cancellation:** their `price` stays in the contract and stays claimable.
+- **Organizer never withdraws:** the money stays in the contract.
+
+## Tools and versions (checked 2026-12-16 on Windows 11)
+
+| Tool | Version |
+|---|---|
+| Solidity compiler | 0.8.28 (evm target cancun) |
+| Hardhat (compile and local node) | 3.25.0 |
+| Node.js / npm | 26.14.0 / 11.21.3 |
+| C++ compiler | g++ 15.2.0 (MSYS2 UCRT64), C++20 |
+| libcurl / CMake | from MSYS2 UCRT64 / 4.2.1 |
+
+The local network is the Hardhat node: RPC `http://127.0.0.1:8545`, chain ID `31337`.
+
+The node starts with 20 unlocked test accounts with 10000 test ETH each. The C++ programs send transactions with `eth_sendTransaction` from those accounts, so they never handle a private key.
+
+## Running
+
+Run from the `lab4` folder.
+
+```sh
+npm ci                     # installs Hardhat
+npx hardhat build          # compiles contracts/Tickets.sol into artifacts/
+npx hardhat node           # terminal 1: local network, keep it running
+```
+
+In a second terminal, build the C++ programs. On Linux or macOS, drop `-G "MinGW Makefiles"`.
+
+```sh
+cmake -S . -B build -G "MinGW Makefiles"
+cmake --build build
+```
+
+The same build without CMake:
+
+```sh
+g++ -std=c++20 -O2 cpp/deploy.cpp -o build/deploy -lcurl
+g++ -std=c++20 -O2 cpp/tickets_test.cpp -o build/tickets_test -lcurl
+```
+
+Then run the programs:
+
+```sh
+./build/tickets_test       # automated tests, each test deploys its own contract
+./build/deploy             # deploys the demo contract and writes web/contract.json
+```
+
+`deploy` writes `web/contract.json` (address, chain ID and ABI taken from the Hardhat artifact). The DApp reads its contract address and ABI from that file. The file is generated, so it is not in git.
+
+To start a demonstration from the initial state, stop the node, start it again and run `./build/deploy` again. The first deployment on a fresh node always gets the address `0x5FbDB2315678afecb367f032d93F642f64180aa3`.
+
+## Code
+
+| File | What it does |
+|---|---|
+| `contracts/Tickets.sol` | the contract |
+| `cpp/eth.hpp` | Keccak-256, ABI words, JSON-RPC over libcurl, `send_tx`, `call` (eth_call), balances, fee = gasUsed × effectiveGasPrice |
+| `cpp/tickets.hpp` | deploys Tickets from the Hardhat artifact; typed reads of the contract's getters |
+| `cpp/deploy.cpp` | demo deployment and `web/contract.json` |
+| `cpp/tickets_test.cpp` | automated tests |
+
+## Test results (v0.1)
+
+```
+  ok    keccak256 and selectors match known Ethereum values
+  ok    deployment stores roles, price, capacity and starts in Created
+  ok    deployment rejects invalid inspector, zero price and zero capacity
+  ok    happy path: sell, enter, check in, finish, organizer withdraws sold * price
+  ok    only the organizer can manage the event, only the inspector can check in
+  ok    actions in the wrong state are rejected
+  ok    buying checks payment, staff, capacity and one ticket per address
+  ok    a ticket is checked in once and only if it was bought
+  ok    cancellation refunds each holder exactly once
+  ok    the organizer cannot withdraw twice
+
+10 passing, 0 failing
+```
+
+For every rejected call, the tests check:
+
+- the exact custom error (for example `NotOrganizer`, `WrongState`, `NoValidTicket`, `AlreadyWithdrawn`);
+- that `state`, `sold` and the contract's ETH balance did not change.
+
+Balances are checked exactly, with the gas fee subtracted: the visitor pays the price, a refund returns the price, and the organizer receives `sold * price`.
+
+## Work split
+
+**Dovydas (v0.1, done):** the model, this README's model sections and the sequence diagram, `Tickets.sol`, the C++ JSON-RPC client, the deploy program and the 10 automated tests.
+
+**Jonas (v0.2 and v0.3, to do):**
+
+1. **DApp in `web/`.** It loads `web/contract.json` (address and ABI) and uses ethers.js and MetaMask.
+   - Connect button. Show the active account and the network, with a clear warning when the chain ID is not 31337.
+   - Show the event data from the contract: state, price, capacity, sold, organizer, inspector, and the connected account's ticket state.
+   - Buttons for every action:
+     - visitor: `buyTicket` (sends `price` wei) and `refund`;
+     - organizer: `openSales`, `cancelEvent`, `openGates`, `finishEvent` and `withdraw`;
+     - inspector: `checkIn` with an address input field.
+   - Show "waiting for confirmation" until the transaction is mined, then reload the data.
+   - Show readable messages when the user rejects a transaction in MetaMask, and when the contract reverts (decode the custom error name from the ABI).
+   - Handle `accountsChanged` and `chainChanged`: refresh the role and the available actions.
+   - Hiding buttons is only for convenience. The contract already enforces the rules.
+2. **Serve the page locally**, for example with `npx http-server web`, and add the command to "Running".
+3. **MetaMask setup instructions:**
+   - Add the network (RPC `http://127.0.0.1:8545`, chain ID 31337).
+   - Import Hardhat test accounts #0–#4. These are the publicly known keys that `npx hardhat node` prints. Only these test keys, never a real wallet.
+   - After restarting the node, clear MetaMask's activity data for those accounts.
+4. **Manual check with MetaMask:**
+   - the full flow as the organizer, a visitor and the inspector;
+   - the cancellation and refund flow;
+   - switching accounts;
+   - rejecting a transaction in the wallet.
+
+   Add a few screenshots, a short results note and a table mapping each GUI button to its contract function.
+5. **Tests:** add tests if the DApp needs new contract behaviour. Run `./build/tickets_test`. Tag **v0.2** before starting the AI review.
+6. **v0.3:**
+   - Run the AI review in at least two directions.
+   - Record the tool name and the main prompts.
+   - Apply or reject the suggestions, with reasons. Prove at least one suggestion with a test.
+   - Compare v0.2 and v0.3 with the same tests, then tag **v0.3**.
+7. **Optional extras.** For the gas analysis, receipts already give `gasUsed` and `effectiveGasPrice`, and `eth::fee()` computes the fee. `deploy` prints the deployment's `gasUsed`.
+
+## Sources
+
+- Solidity documentation (custom errors, events, checks-effects-interactions)
+- Hardhat 3 documentation (build, node)
+- Ethereum JSON-RPC API specification (`eth_sendTransaction`, `eth_call`, `eth_getTransactionReceipt`)
+- Keccak-f[1600] in `cpp/eth.hpp` follows the compact public-domain *tiny_sha3* reference by M.-J. Saarinen, with Ethereum's 0x01 padding.
+- libcurl documentation (easy interface)

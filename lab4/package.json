@@ -1,0 +1,14 @@
+{
+    "name": "event-tickets",
+    "version": "0.1.0",
+    "description": "VU Blockchain technologies, assignment 4: event ticket contract",
+    "private": true,
+    "type": "module",
+    "scripts": {
+        "compile": "hardhat build",
+        "node": "hardhat node"
+    },
+    "devDependencies": {
+        "hardhat": "3.25.0"
+    }
+}

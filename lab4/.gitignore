@@ -1,0 +1,8 @@
+node_modules/
+artifacts/
+cache/
+build/
+*.exe
+web/contract.json
+.env
+.env.*
