@@ -1,3 +1,5 @@
+**[Lab 4 · Event tickets and MetaMask DApp](lab4/README.md)** · [Source and tests](lab4/)
+
 # block_chain3 – Assignment 3: Bitcoin data analysis
 
 Two-person project.

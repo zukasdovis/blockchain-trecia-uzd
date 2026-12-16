@@ -199,11 +199,15 @@ Balances are checked exactly, with the gas fee subtracted: the visitor pays the 
 
 **Dovydas (v0.1, done):** the model, this README's model sections and the sequence diagram, `Tickets.sol`, the C++ JSON-RPC client, the deploy program and the 9 automated tests.
 
-**Jonas (v0.2 in progress)** integrated the web client, local server, wallet and deployment tests, gas measurements, and further contract tests. The ten initial JavaScript contract tests came from Dovydas’s earlier JavaScript implementation. The C++ files and Solidity contract from `e205e47` are unchanged.
+**Jonas (v0.2)** integrated the web client, local server, wallet and deployment tests, gas measurements, and further contract tests. The ten initial JavaScript contract tests came from Dovydas’s earlier JavaScript implementation. At v0.2 the C++ files and Solidity contract from `e205e47` are unchanged. Jonas used Dovydas’s handoff as a reference and OpenAI Codex to integrate and test the interface, prepare documentation and guide the browser checks. The user confirmed the local MetaMask transactions.
 
 ## DApp checks and demo
 
-In a separate browser profile use MetaMask with local Hardhat RPC `http://127.0.0.1:8545`, chain ID `31337` and ETH. Import only the disposable local node accounts #0–#3 for this exercise. Never fund those public test accounts on a real network. Connect them using **Prijungti MetaMask**. Compare the active address to the roles shown in **Sutartis ir dalyviai**. A visitor can demonstrate control of the address to the inspector off-chain with a one-time signed message. The DApp does not verify physical identity.
+The server supplies ethers 6.17.0 locally. The UI requests MetaMask via EIP-6963, checks the chain ID and deployed code, and uses the ABI to read `state`, `price`, `capacity`, `sold`, `organizer`, `inspector`, `withdrawn` and `tickets(account)`. It reads the balance with `eth_getBalance`. Account and chain events invalidate the previous view. A preflight call simulates the action, the wallet requests approval, then the app waits for receipt status 1 before displaying success. Solidity enforces every permission.
+
+Use the same node for successive deployments. If a node was restarted and wallet activity is stale, first verify the RPC, chain, address and correct test account. Clear activity data only in the disposable test profile if necessary. After each deploy, reload the page and compare the contract address with the C++ output.
+
+In a separate browser profile use MetaMask with local Hardhat RPC `http://127.0.0.1:8545`, chain ID `31337` and ETH. Import only the disposable local node accounts #0–#4 for this exercise. Never fund those public test accounts on a real network. Connect them using **Prijungti MetaMask**. Compare the active address to the roles shown in **Sutartis ir dalyviai**. A visitor can demonstrate control of the address to the inspector off-chain with a one-time signed message. The DApp does not verify physical identity.
 
 | Account | Button | Contract method |
 |---|---|---|
@@ -218,7 +222,23 @@ In a separate browser profile use MetaMask with local Hardhat RPC `http://127.0.
 
 **Automated checks on 2026-12-16.** On macOS arm64 with Node 22.20.0, Solidity 0.8.28 and Apple clang 17, 9 C++ tests, 17 Hardhat tests (2 Solidity, 15 Mocha) and 9 Node tests passed. Port 8545 was already in use, so the C++ test copy used 18545 on the loopback interface. The shipped code retains 8545. After C++ deployment, the client loaded both generated files over HTTP and read the organizer role, price, capacity and initial state from Hardhat. Account selection in automated tests is simulated.
 
-**Pending manual checks before v0.2.** Record the browser, extension version and actual results here. Add screenshots without keys. Verify the wrong network warning, account changes, wallet rejection before purchase, successful entry and duplicate rejection, withdrawal, and a fresh event with two refunds. Check a 375 px viewport. Save v0.2 only after these checks. Review two areas for v0.3, document the decisions, and compare the same tests under the same conditions.
+### Browser results · 16 December 2026
+
+Brave on macOS, MetaMask 13.61.0, local chain 31337. The screenshots use a 375 CSS pixel viewport at 2×. Hardhat #0 through #4 corresponded to Imported Account 1 through 5 in this test profile. Check addresses because wallet labels can differ.
+
+| Check | Observed result |
+|---|---|
+| Wrong network and account changes | Chain 1 displayed the Hardhat warning with actions hidden. Switching back restored the event. Changing account updated the address, role and actions. |
+| Open sales, decline, then buy | #0 opened sales. #3 cancelled in MetaMask. The page reported rejection with 0/3 sold. #2 paid 0.01 test ETH, saw a valid ticket and 1/3 sold. The buy action disappeared. |
+| Entry | #0 opened the gates. #1 tried #4 without a ticket, admitted #2, then tried #2 again. The two invalid inputs showed distinct messages without requesting signatures. #2 saw a used ticket. |
+| Finish and settle | #0 finished and withdrew 0.01 test ETH less gas. The balance reached zero, the payout flag was true and the button disappeared. |
+| Cancellation on a fresh deployment | #0 opened sales, #2 bought, #0 cancelled before entry, #2 requested a refund. The ticket became Refunded. The contract balance returned to zero and sold remained 1. The buyer received the full price less refund gas. |
+
+The browser prevents repeat purchases and withdrawals. Direct duplicate calls and refunds for two separate buyers are covered by automated contract tests. [Actual local transaction receipts and balances](docs/browser.md).
+
+| Organizer | Buyer | Inspector | Refund |
+|---|---|---|---|
+| ![Created](docs/screenshots/Pulsas_375_organizer.png) | ![Valid ticket](docs/screenshots/Pulsas_375_visitor.png) | ![Repeat entry prevented](docs/screenshots/Pulsas_375_inspector.png) | ![Refund complete](docs/screenshots/Pulsas_375_refund.png) |
 
 ## Gas
 
