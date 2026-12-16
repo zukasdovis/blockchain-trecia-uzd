@@ -3,21 +3,23 @@
 #include <iostream>
 #include "tickets.hpp"
 
+using namespace std;
+
 const uint64_t PRICE = 10000000000000000;  // 0.01 ETH in wei
 const uint64_t TEN_ETH = 10000000000000000000ULL;
 
 // Test accounts from the node: #0 organizer, #1 inspector, #2-#4 visitors.
-std::string organizer, inspector, alice, bob, carol;
+string organizer, inspector, alice, bob, carol;
 
 // Address of the contract the current test uses.
-std::string contract;
+string contract;
 
 // ---------- helpers ----------
 
 // Stops the current test with a message if the condition is false.
-void check(bool condition, const std::string& message) {
+void check(bool condition, const string& message) {
     if (!condition) {
-        throw std::runtime_error(message);
+        throw runtime_error(message);
     }
 }
 
@@ -27,51 +29,51 @@ void new_contract(uint64_t capacity = 3) {
 }
 
 // Sends a transaction to the current contract and returns the receipt.
-std::string send(const std::string& from, const std::string& function_id, const std::string& args = "", uint64_t value = 0) {
+string send(const string& from, const string& function_id, const string& args = "", uint64_t value = 0) {
     return send_transaction(from, contract, function_id + args, value);
 }
 
 uint64_t state() { return read_number(contract, GET_STATE); }
 uint64_t sold() { return read_number(contract, GET_SOLD); }
-uint64_t ticket_of(const std::string& person) { return read_number(contract, GET_TICKET, address_arg(person)); }
+uint64_t ticket_of(const string& person) { return read_number(contract, GET_TICKET, address_arg(person)); }
 uint64_t money_in_contract() { return get_balance(contract); }
 
 // True if the transaction with this receipt emitted the event.
-bool has_event(const std::string& receipt, const std::string& event_id) {
-    return receipt.find(event_id) != std::string::npos;
+bool has_event(const string& receipt, const string& event_id) {
+    return receipt.find(event_id) != string::npos;
 }
 
 // The call must be rejected with the contract error `error_name` (for example "NotOrganizer"),
 // and the rejected call must not change the state, the sold count or the money in the contract.
-void expect_error(const std::string& error_name, const std::string& from, const std::string& function_id,
-                  const std::string& args = "", uint64_t value = 0) {
+void expect_error(const string& error_name, const string& from, const string& function_id,
+                  const string& args = "", uint64_t value = 0) {
     uint64_t state_before = state();
     uint64_t sold_before = sold();
     uint64_t money_before = money_in_contract();
 
-    std::string message = "";
+    string message = "";
     try {
         send(from, function_id, args, value);
-    } catch (const std::exception& error) {
+    } catch (const exception& error) {
         message = error.what();
     }
 
     check(message != "", "expected error " + error_name + ", but the call succeeded");
-    check(message.find(error_name) != std::string::npos, "expected error " + error_name + ", node said: " + message);
+    check(message.find(error_name) != string::npos, "expected error " + error_name + ", node said: " + message);
     check(state() == state_before, error_name + ": the state changed");
     check(sold() == sold_before, error_name + ": the sold count changed");
     check(money_in_contract() == money_before, error_name + ": the money in the contract changed");
 }
 
 // Deploying with these settings must fail with the contract error `error_name`.
-void expect_deploy_error(const std::string& error_name, const std::string& the_inspector, uint64_t price, uint64_t capacity) {
-    std::string message = "";
+void expect_deploy_error(const string& error_name, const string& the_inspector, uint64_t price, uint64_t capacity) {
+    string message = "";
     try {
         deploy_tickets(organizer, the_inspector, price, capacity);
-    } catch (const std::exception& error) {
+    } catch (const exception& error) {
         message = error.what();
     }
-    check(message.find(error_name) != std::string::npos, "deployment should fail with " + error_name + ", got: " + message);
+    check(message.find(error_name) != string::npos, "deployment should fail with " + error_name + ", got: " + message);
 }
 
 // ---------- tests ----------
@@ -99,7 +101,7 @@ void test_happy_path() {
     check(has_event(send(organizer, OPEN_SALES), EVENT_SALES_OPENED), "SalesOpened event");
 
     uint64_t alice_before = get_balance(alice);
-    std::string receipt = send(alice, BUY_TICKET, "", PRICE);
+    string receipt = send(alice, BUY_TICKET, "", PRICE);
     check(has_event(receipt, EVENT_TICKET_BOUGHT), "TicketBought event");
     check(get_balance(alice) == alice_before - PRICE - fee_of(receipt), "Alice paid the price plus the fee");
     send(bob, BUY_TICKET, "", PRICE);
@@ -185,7 +187,7 @@ void test_cancel_and_refund_once() {
     check(has_event(send(organizer, CANCEL_EVENT), EVENT_CANCELLED), "EventCancelled event");
 
     uint64_t alice_before = get_balance(alice);
-    std::string receipt = send(alice, REFUND);
+    string receipt = send(alice, REFUND);
     check(has_event(receipt, EVENT_REFUNDED), "Refunded event");
     check(get_balance(alice) == alice_before + PRICE - fee_of(receipt), "Alice got the price back");
     check(ticket_of(alice) == REFUNDED, "Alice's ticket is refunded");
@@ -215,20 +217,20 @@ void test_withdraw_only_once() {
 int passed = 0;
 int failed = 0;
 
-void run(const std::string& name, void test()) {
+void run(const string& name, void test()) {
     try {
         test();
-        std::cout << "  ok    " << name << "\n";
+        cout << "  ok    " << name << "\n";
         passed++;
-    } catch (const std::exception& error) {
-        std::cout << "  FAIL  " << name << "\n        " << error.what() << "\n";
+    } catch (const exception& error) {
+        cout << "  FAIL  " << name << "\n        " << error.what() << "\n";
         failed++;
     }
 }
 
 int main() {
     try {
-        std::vector<std::string> accounts = get_accounts();
+        vector<string> accounts = get_accounts();
         organizer = accounts[0];
         inspector = accounts[1];
         alice = accounts[2];
@@ -238,8 +240,8 @@ int main() {
         for (int i = 0; i < 5; i++) {
             set_balance(accounts[i], TEN_ETH);
         }
-    } catch (const std::exception& error) {
-        std::cerr << error.what() << "\n";
+    } catch (const exception& error) {
+        cerr << error.what() << "\n";
         return 1;
     }
 
@@ -253,6 +255,6 @@ int main() {
     run("cancelling refunds each ticket holder exactly once", test_cancel_and_refund_once);
     run("the organizer cannot withdraw twice", test_withdraw_only_once);
 
-    std::cout << "\n" << passed << " passing, " << failed << " failing\n";
+    cout << "\n" << passed << " passing, " << failed << " failing\n";
     return failed == 0 ? 0 : 1;
 }
